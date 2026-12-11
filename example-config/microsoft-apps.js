@@ -35,6 +35,7 @@ const fromMicrosoftApp = (opts) =>
 const bypass = () => finicky.getModifierKeys().shift;
 
 // Outlook web link to an existing email or saved draft -> its item ID, or null.
+// (Only used to recognise these links; the ID is normalised for future use.)
 // Forms: /owa/?ItemID=<id>, /mail/<folder>/id/<id>, /mail/deeplink/read/<id>
 const OUTLOOK_HOST = /^outlook\.(office|office365|live)\.com$|^outlook\.cloud\.microsoft$/i;
 function outlookItemId(url) {
@@ -113,15 +114,7 @@ export default {
       url: (url) => `onenote:${officeTarget(url).fileUrl}`,
     },
 
-    // 3. Outlook web link to an existing email or saved draft -> open that exact item
-    //    in the Outlook app (Outlook's own internal link, found inside the app; tested)
-    {
-      match: (url, opts) => !bypass() && !openerIs(opts, "outlook") && !!outlookItemId(url),
-      url: (url) =>
-        `ms-outlook://emails/message/open?immutableID=${encodeURIComponent(outlookItemId(url))}`,
-    },
-
-    // 4. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
+    // 3. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
     {
       match: (url) =>
         !bypass() &&
@@ -153,7 +146,6 @@ export default {
     // Rewritten links go to the matching desktop app
     { match: (url) => url.protocol === "msteams:", browser: APPS.teams.name },
     { match: (url) => url.protocol === "onenote:", browser: APPS.onenote.name },
-    { match: (url) => url.protocol === "ms-outlook:", browser: APPS.outlook.name },
     // Email links: Outlook when they come from a Microsoft app or an Outlook web
     // draft link; everything else falls through to Apple Mail (needs the custom
     // Finicky build set as the default email app; harmless otherwise)
@@ -163,6 +155,14 @@ export default {
         (fromMicrosoftApp(opts) ||
           (!!opts.originalUrl && opts.originalUrl.protocol.startsWith("http"))),
       browser: APPS.outlook.name,
+    },
+
+    // Link to an existing email or saved draft (what Copilot gives) -> Safari, which
+    // opens that exact item. The Outlook app has no outside way to open one item
+    // (tested: ms-outlook links error, web links get handed back to the browser).
+    {
+      match: (url) => !!outlookItemId(url),
+      browser: WORK_BROWSER,
     },
 
     // Other Outlook web mail / calendar pages -> bring the Outlook app forward
