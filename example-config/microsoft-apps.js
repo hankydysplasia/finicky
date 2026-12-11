@@ -5,7 +5,6 @@
 const EVERYDAY_BROWSER = "Safari";                   // non-Microsoft links go here
 const WORK_BROWSER = "Safari";                       // Microsoft pages that must stay on the web
 //   to keep work sign-ins separate, use Edge instead: { name: "Microsoft Edge", profile: "Work" }
-const TRY_SHARING_LINKS_IN_APP = false;               // true = also try short "share" links in Word/Excel/PPT
 
 // ── App names (as they appear in /Applications) ──────────────────
 const APPS = {
@@ -25,7 +24,6 @@ const FILE_TYPES = {
   ppt: "powerpoint", pptx: "powerpoint", pptm: "powerpoint",
   one: "onenote",
 };
-const SCHEME = { word: "ms-word", excel: "ms-excel", powerpoint: "ms-powerpoint" };
 const SHARE_LETTER = { w: "word", x: "excel", p: "powerpoint", o: "onenote" };
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -51,12 +49,15 @@ function officeTarget(url) {
     return { app: FILE_TYPES[ext], fileUrl: `${url.protocol}//${url.host}${path}` };
   }
 
-  // Short share links with a token only:  /:w:/g/personal/...  (no file path)
-  const token = url.pathname.match(/^\/:([wxpo]):\/[gs]\//i);
-  if (token && TRY_SHARING_LINKS_IN_APP) {
+  // Short share links with a token only:  /:x:/g/personal/...  (no file path).
+  // Word/Excel/PowerPoint resolve these themselves (tested on Tyler's Mac).
+  const token = url.pathname.match(/^\/:([wxp]):\/[gs]\//i);
+  if (token) {
     return { app: SHARE_LETTER[token[1].toLowerCase()], fileUrl: url.href };
   }
-  return null; // e.g. Doc.aspx?sourcedoc=... : leave in the browser ("Open in Desktop App" button)
+  // Doc.aspx?sourcedoc=... links (what Copilot gives) can't be opened by the
+  // desktop apps (tested): leave them in the browser ("Open in Desktop App").
+  return null;
 }
 
 export default {
@@ -74,19 +75,17 @@ export default {
       url: (url) => `msteams://${url.host}${url.pathname}${url.search}${url.hash}`,
     },
 
-    // 2. Word / Excel / PowerPoint files on SharePoint or OneDrive -> "open for editing" in the app
+    // 2. SharePoint/OneDrive file links with a path: drop the "/:x:/r" wrapper and
+    //    "?web=1" so the desktop app gets the plain file address
     {
-      match: (url, opts) => {
+      match: (url) => {
         const t = !bypass() && officeTarget(url);
-        return !!t && t.app !== "onenote" && !openerIs(opts, t.app);
+        return !!t && t.app !== "onenote" && t.fileUrl !== url.href;
       },
-      url: (url) => {
-        const t = officeTarget(url);
-        return `${SCHEME[t.app]}:ofe|u|${t.fileUrl}`;
-      },
+      url: (url) => officeTarget(url).fileUrl,
     },
 
-    // 3. OneNote notebooks on SharePoint / OneDrive -> OneNote app
+    // 2b. OneNote notebooks on SharePoint / OneDrive -> OneNote app
     {
       match: (url, opts) => {
         const t = !bypass() && officeTarget(url);
@@ -95,7 +94,7 @@ export default {
       url: (url) => `onenote:${officeTarget(url).fileUrl}`,
     },
 
-    // 4. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
+    // 3. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
     {
       match: (url) =>
         !bypass() &&
@@ -113,11 +112,19 @@ export default {
   ],
 
   handlers: [
+    // Word / Excel / PowerPoint files on SharePoint or OneDrive -> the desktop app,
+    // handed the web link as-is (the app signs in and opens it for editing).
+    // Never sent back to the app the click came from, so no loops.
+    {
+      match: (url, opts) => {
+        const t = !bypass() && officeTarget(url);
+        return !!t && t.app !== "onenote" && !openerIs(opts, t.app);
+      },
+      browser: (url) => APPS[officeTarget(url).app].name,
+    },
+
     // Rewritten links go to the matching desktop app
     { match: (url) => url.protocol === "msteams:", browser: APPS.teams.name },
-    { match: (url) => url.protocol === "ms-word:", browser: APPS.word.name },
-    { match: (url) => url.protocol === "ms-excel:", browser: APPS.excel.name },
-    { match: (url) => url.protocol === "ms-powerpoint:", browser: APPS.powerpoint.name },
     { match: (url) => url.protocol === "onenote:", browser: APPS.onenote.name },
     // Email links: Outlook when they come from a Microsoft app or an Outlook web
     // draft link; everything else falls through to Apple Mail (needs the custom
