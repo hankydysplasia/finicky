@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"finicky/browser"
@@ -156,8 +157,13 @@ func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.Browse
 
 func defaultBrowserConfig(urlStr string, openInBackground bool) *browser.BrowserConfig {
 	bg := openInBackground
+	name := "com.apple.Safari"
+	// Email links go to Apple Mail, never to a browser (or back to Finicky).
+	if strings.HasPrefix(strings.ToLower(urlStr), "mailto:") {
+		name = "com.apple.mail"
+	}
 	return &browser.BrowserConfig{
-		Name:             "com.apple.Safari",
+		Name:             name,
 		AppType:          "bundleId",
 		OpenInBackground: &bg,
 		Args:             []string{},

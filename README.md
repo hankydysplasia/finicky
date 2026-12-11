@@ -78,6 +78,27 @@ Finicky has extensive support for matching, rewriting and starting browsers or o
 - The wiki has some good [configuration ideas](https://github.com/johnste/finicky/wiki/Configuration-ideas).
 - Visit [discussions](https://github.com/johnste/finicky/discussions) to discuss supporting specific apps.
 
+## Email links (optional)
+
+Finicky can also route email (`mailto:`) links. Set Finicky as your default email app (Mail > Settings > General > Default email reader), then add handlers that match `mailto:` links, for example by the app the link was clicked in:
+
+```js
+export default {
+  defaultBrowser: "Safari",
+  defaultMailApp: "com.apple.mail", // where email links go when no handler matches (Apple Mail by default)
+  handlers: [
+    {
+      // Email links clicked in Microsoft Teams open in Outlook
+      match: (url, { opener }) =>
+        url.protocol === "mailto:" && opener?.bundleId === "com.microsoft.teams2",
+      browser: "Microsoft Outlook",
+    },
+  ],
+};
+```
+
+Email links never fall back to `defaultBrowser`, and are never sent back to Finicky itself.
+
 ## Migrating from Finicky 3
 
 Please see the [wiki page](https://github.com/johnste/finicky/wiki/Migrating-from-Finicky-3) for updating info and migrating your configuration

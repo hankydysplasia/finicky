@@ -115,7 +115,11 @@ export function openUrl(
       for (const [index, handler] of config.handlers.entries()) {
         if (isMatch(handler.match, url, options)) {
           return {
-            browser: resolveBrowser(handler.browser, url, options),
+            browser: guardMailLoop(
+              resolveBrowser(handler.browser, url, options),
+              url,
+              options
+            ),
           };
         }
       }
@@ -124,7 +128,16 @@ export function openUrl(
     error = ex instanceof Error ? ex.message : String(ex);
   }
 
-  const browser = resolveBrowser(config.defaultBrowser, url, options);
+  // Email links (mailto:) never fall back to the default browser: they go to
+  // the configured mail app, or Apple Mail when none is set.
+  const fallback = isMailto(url)
+    ? config.defaultMailApp ?? DEFAULT_MAIL_APP
+    : config.defaultBrowser;
+  const browser = guardMailLoop(
+    resolveBrowser(fallback, url, options),
+    url,
+    options
+  );
 
   return {
     browser,
@@ -143,6 +156,39 @@ export function openUrl(
       )
     );
   }
+}
+
+export const DEFAULT_MAIL_APP = "com.apple.mail";
+const FINICKY_IDENTIFIERS = ["finicky", "se.johnste.finicky"];
+
+function isMailto(url: URL | FinickyURL): boolean {
+  return url.protocol === "mailto:";
+}
+
+/**
+ * When Finicky is the system's email handler, sending a mailto: link back to
+ * Finicky would loop forever. Send it to Apple Mail instead.
+ */
+function guardMailLoop(
+  browser: BrowserConfigStrict,
+  url: URL | FinickyURL,
+  options: OpenUrlOptions
+): BrowserConfigStrict {
+  if (!isMailto(url)) {
+    return browser;
+  }
+  const name = browser.name.toLowerCase();
+  const isFinicky =
+    browser.appType === "none"
+      ? false
+      : FINICKY_IDENTIFIERS.includes(name) || name.endsWith("/finicky.app");
+  if (!isFinicky) {
+    return browser;
+  }
+  console.warn(
+    "Email links can't be sent back to Finicky; opening them in Apple Mail instead."
+  );
+  return resolveBrowser(DEFAULT_MAIL_APP, url, options);
 }
 
 export function createBrowserConfig(
