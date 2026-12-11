@@ -15,6 +15,7 @@ const APPS = {
   onenote:    { name: "Microsoft OneNote",    id: "com.microsoft.onenote.mac" },
   teams:      { name: "Microsoft Teams",      id: "com.microsoft.teams2" },
   outlook:    { name: "Microsoft Outlook",    id: "com.microsoft.Outlook" },
+  copilot:    { name: "Copilot",              id: "com.microsoft.m365copilot" },
 };
 
 // File type -> desktop app + Office link prefix
@@ -61,7 +62,7 @@ function officeTarget(url) {
 export default {
   defaultBrowser: EVERYDAY_BROWSER,
   defaultMailApp: "com.apple.mail",   // personal email stays in Apple Mail
-  options: { checkForUpdates: true, logRequests: false },
+  options: { checkForUpdates: true, logRequests: true },   // log lets us see where each link went
 
   rewrite: [
     // 1. Teams meeting / chat / channel links -> Teams app's own link type
