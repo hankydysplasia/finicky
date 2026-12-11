@@ -34,6 +34,24 @@ const fromMicrosoftApp = (opts) =>
 // Hold Shift while clicking any link to skip all of this and use the browser.
 const bypass = () => finicky.getModifierKeys().shift;
 
+// Outlook web link to an existing email or saved draft -> its item ID, or null.
+// Forms: /owa/?ItemID=<id>, /mail/<folder>/id/<id>, /mail/deeplink/read/<id>
+const OUTLOOK_HOST = /^outlook\.(office|office365|live)\.com$|^outlook\.cloud\.microsoft$/i;
+function outlookItemId(url) {
+  if (!OUTLOOK_HOST.test(url.hostname)) return null;
+  let id = url.searchParams.get("ItemID") || url.searchParams.get("itemid");
+  if (!id) {
+    const m = url.pathname.match(/\/mail\/(?:.*\/)?(?:id|read)\/([^/]+)\/?$/i);
+    if (m) id = decodeURIComponent(m[1]);
+  }
+  if (!id) return null;
+  // Normalise to standard base64 (the form tested on Tyler's Mac):
+  // query "+" can arrive as a space; URL-safe "-" "_" become "+" "/"; restore padding.
+  id = id.replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
+  while (id.length % 4) id += "=";
+  return id;
+}
+
 // Work out which Office app a SharePoint/OneDrive link belongs to, and the
 // plain file address the desktop app needs. Returns null if it can't tell.
 function officeTarget(url) {
@@ -94,7 +112,15 @@ export default {
       url: (url) => `onenote:${officeTarget(url).fileUrl}`,
     },
 
-    // 3. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
+    // 3. Outlook web link to an existing email or saved draft -> open that exact item
+    //    in the Outlook app (Outlook's own internal link, found inside the app; tested)
+    {
+      match: (url, opts) => !bypass() && !openerIs(opts, "outlook") && !!outlookItemId(url),
+      url: (url) =>
+        `ms-outlook://emails/message/open?immutableID=${encodeURIComponent(outlookItemId(url))}`,
+    },
+
+    // 4. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
     {
       match: (url) =>
         !bypass() &&
@@ -126,6 +152,7 @@ export default {
     // Rewritten links go to the matching desktop app
     { match: (url) => url.protocol === "msteams:", browser: APPS.teams.name },
     { match: (url) => url.protocol === "onenote:", browser: APPS.onenote.name },
+    { match: (url) => url.protocol === "ms-outlook:", browser: APPS.outlook.name },
     // Email links: Outlook when they come from a Microsoft app or an Outlook web
     // draft link; everything else falls through to Apple Mail (needs the custom
     // Finicky build set as the default email app; harmless otherwise)
@@ -137,8 +164,7 @@ export default {
       browser: APPS.outlook.name,
     },
 
-    // Outlook web mail / drafts / calendar -> bring the Outlook app forward
-    // (Outlook for Mac can't open one specific web message or saved draft from a link)
+    // Other Outlook web mail / calendar pages -> bring the Outlook app forward
     {
       match: (url, opts) =>
         !bypass() &&
