@@ -46,8 +46,9 @@ function outlookItemId(url) {
   }
   if (!id) return null;
   // Normalise to standard base64 (the form tested on Tyler's Mac):
-  // query "+" can arrive as a space; URL-safe "-" "_" become "+" "/"; restore padding.
-  id = id.replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
+  // query "+" can arrive as a space; Outlook's URL-safe IDs use "-" for "/" and
+  // "_" for "+" (checked against both forms of the same draft); restore padding.
+  id = id.replace(/ /g, "+").replace(/[-_]/g, (c) => (c === "-" ? "/" : "+"));
   while (id.length % 4) id += "=";
   return id;
 }
