@@ -147,6 +147,9 @@ export const ConfigSchema = z
     defaultBrowser: BrowserSpecificationSchema.describe(
       "The default browser or app to open for urls where no other handler"
     ),
+    defaultMailApp: BrowserSpecificationSchema.optional().describe(
+      "The app to open email (mailto:) links in when no handler matches. Defaults to Apple Mail. Only used when Finicky is set as the default email app."
+    ),
     options: ConfigOptionsSchema.optional(),
     rewrite: z
       .array(RewriteRuleSchema)

@@ -62,6 +62,54 @@ func TestResolveURL_NoConfig(t *testing.T) {
 	}
 }
 
+func TestResolveURL_NoConfigMailto(t *testing.T) {
+	result, err := ResolveURL(nil, "mailto:someone@example.com", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Name != "com.apple.mail" {
+		t.Errorf("got %q, want %q", result.Name, "com.apple.mail")
+	}
+}
+
+func TestResolveURL_MailtoByOpener(t *testing.T) {
+	vm := jsVM(t, `({
+		defaultBrowser: "Safari",
+		handlers: [
+			{
+				match: function (url, opts) {
+					return url.protocol === "mailto:" && !!opts.opener && opts.opener.bundleId === "com.microsoft.teams2";
+				},
+				browser: "Microsoft Outlook"
+			}
+		]
+	})`)
+
+	teams := &OpenerInfo{Name: "Microsoft Teams", BundleID: "com.microsoft.teams2", Path: "/Applications/Microsoft Teams.app"}
+	notes := &OpenerInfo{Name: "Notes", BundleID: "com.apple.Notes", Path: "/System/Applications/Notes.app"}
+
+	tests := []struct {
+		name    string
+		opener  *OpenerInfo
+		browser string
+	}{
+		{"from Teams", teams, "Microsoft Outlook"},
+		{"from Notes", notes, "com.apple.mail"},
+		{"no opener", nil, "com.apple.mail"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := ResolveURL(vm, "mailto:someone@example.com", tt.opener, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Name != tt.browser {
+				t.Errorf("got %q, want %q", result.Name, tt.browser)
+			}
+		})
+	}
+}
+
 func TestResolveURL_JSConfig(t *testing.T) {
 	vm := jsVM(t, `({
 		defaultBrowser: "Safari",

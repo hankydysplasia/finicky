@@ -1,0 +1,158 @@
+// ~/.finicky.js  —  Microsoft web links -> Microsoft desktop apps
+// Written for Finicky v4. Edit the three settings below, nothing else.
+
+// ── Your settings ────────────────────────────────────────────────
+const EVERYDAY_BROWSER = "Safari";                   // non-Microsoft links go here
+const WORK_BROWSER = "Safari";                       // Microsoft pages that must stay on the web
+//   to keep work sign-ins separate, use Edge instead: { name: "Microsoft Edge", profile: "Work" }
+const TRY_SHARING_LINKS_IN_APP = false;               // true = also try short "share" links in Word/Excel/PPT
+
+// ── App names (as they appear in /Applications) ──────────────────
+const APPS = {
+  word:       { name: "Microsoft Word",       id: "com.microsoft.Word" },
+  excel:      { name: "Microsoft Excel",      id: "com.microsoft.Excel" },
+  powerpoint: { name: "Microsoft PowerPoint", id: "com.microsoft.Powerpoint" },
+  onenote:    { name: "Microsoft OneNote",    id: "com.microsoft.onenote.mac" },
+  teams:      { name: "Microsoft Teams",      id: "com.microsoft.teams2" },
+  outlook:    { name: "Microsoft Outlook",    id: "com.microsoft.Outlook" },
+};
+
+// File type -> desktop app + Office link prefix
+const FILE_TYPES = {
+  doc: "word", docx: "word", docm: "word", rtf: "word",
+  xls: "excel", xlsx: "excel", xlsm: "excel", xlsb: "excel", csv: "excel",
+  ppt: "powerpoint", pptx: "powerpoint", pptm: "powerpoint",
+  one: "onenote",
+};
+const SCHEME = { word: "ms-word", excel: "ms-excel", powerpoint: "ms-powerpoint" };
+const SHARE_LETTER = { w: "word", x: "excel", p: "powerpoint", o: "onenote" };
+
+// ── Helpers ──────────────────────────────────────────────────────
+const isSharePoint = (url) => /(^|\.)sharepoint\.com$/i.test(url.hostname);
+const openerIs = (opts, app) => !!opts.opener && opts.opener.bundleId === APPS[app].id;
+const fromMicrosoftApp = (opts) =>
+  !!opts.opener && Object.values(APPS).some((a) => a.id === opts.opener.bundleId);
+// Hold Shift while clicking any link to skip all of this and use the browser.
+const bypass = () => finicky.getModifierKeys().shift;
+
+// Work out which Office app a SharePoint/OneDrive link belongs to, and the
+// plain file address the desktop app needs. Returns null if it can't tell.
+function officeTarget(url) {
+  if (!isSharePoint(url)) return null;
+
+  // Share links that still contain the path:  /:w:/r/sites/Team/Doc.docx
+  let path = url.pathname;
+  const share = path.match(/^\/:([a-z]):\/r(\/.*)$/i);
+  if (share) path = share[2];
+
+  const ext = (decodeURIComponent(path).split(".").pop() || "").toLowerCase();
+  if (FILE_TYPES[ext] && !/\/_layouts\//i.test(path)) {
+    return { app: FILE_TYPES[ext], fileUrl: `${url.protocol}//${url.host}${path}` };
+  }
+
+  // Short share links with a token only:  /:w:/g/personal/...  (no file path)
+  const token = url.pathname.match(/^\/:([wxpo]):\/[gs]\//i);
+  if (token && TRY_SHARING_LINKS_IN_APP) {
+    return { app: SHARE_LETTER[token[1].toLowerCase()], fileUrl: url.href };
+  }
+  return null; // e.g. Doc.aspx?sourcedoc=... : leave in the browser ("Open in Desktop App" button)
+}
+
+export default {
+  defaultBrowser: EVERYDAY_BROWSER,
+  defaultMailApp: "com.apple.mail",   // personal email stays in Apple Mail
+  options: { checkForUpdates: true, logRequests: false },
+
+  rewrite: [
+    // 1. Teams meeting / chat / channel links -> Teams app's own link type
+    {
+      match: (url) =>
+        !bypass() &&
+        /^teams\.(microsoft|live)\.com$/i.test(url.hostname) &&
+        /^\/(l|meet)\//i.test(url.pathname),
+      url: (url) => `msteams://${url.host}${url.pathname}${url.search}${url.hash}`,
+    },
+
+    // 2. Word / Excel / PowerPoint files on SharePoint or OneDrive -> "open for editing" in the app
+    {
+      match: (url, opts) => {
+        const t = !bypass() && officeTarget(url);
+        return !!t && t.app !== "onenote" && !openerIs(opts, t.app);
+      },
+      url: (url) => {
+        const t = officeTarget(url);
+        return `${SCHEME[t.app]}:ofe|u|${t.fileUrl}`;
+      },
+    },
+
+    // 3. OneNote notebooks on SharePoint / OneDrive -> OneNote app
+    {
+      match: (url, opts) => {
+        const t = !bypass() && officeTarget(url);
+        return !!t && t.app === "onenote" && !openerIs(opts, "onenote");
+      },
+      url: (url) => `onenote:${officeTarget(url).fileUrl}`,
+    },
+
+    // 4. Outlook web "new email"/draft links (from Copilot, Teams, websites) -> new draft in the Outlook app
+    {
+      match: (url) =>
+        !bypass() &&
+        /^outlook\.(office|office365|live)\.com$|^outlook\.cloud\.microsoft$/i.test(url.hostname) &&
+        (/\/deeplink\/compose/i.test(url.pathname) ||                      // new Outlook web
+          /\/mail\/action\/compose/i.test(url.searchParams.get("path") || "")), // older /owa/?path=... links
+      url: (url) => {
+        const p = url.searchParams;
+        const q = new URLSearchParams();
+        for (const k of ["subject", "body", "cc", "bcc"]) if (p.get(k)) q.set(k, p.get(k));
+        const qs = q.toString().replace(/\+/g, "%20");
+        return `mailto:${(p.get("to") || "").replace(/;/g, ",")}${qs ? "?" + qs : ""}`;
+      },
+    },
+  ],
+
+  handlers: [
+    // Rewritten links go to the matching desktop app
+    { match: (url) => url.protocol === "msteams:", browser: APPS.teams.name },
+    { match: (url) => url.protocol === "ms-word:", browser: APPS.word.name },
+    { match: (url) => url.protocol === "ms-excel:", browser: APPS.excel.name },
+    { match: (url) => url.protocol === "ms-powerpoint:", browser: APPS.powerpoint.name },
+    { match: (url) => url.protocol === "onenote:", browser: APPS.onenote.name },
+    // Email links: Outlook when they come from a Microsoft app or an Outlook web
+    // draft link; everything else falls through to Apple Mail (needs the custom
+    // Finicky build set as the default email app; harmless otherwise)
+    {
+      match: (url, opts) =>
+        url.protocol === "mailto:" &&
+        (fromMicrosoftApp(opts) ||
+          (!!opts.originalUrl && opts.originalUrl.protocol.startsWith("http"))),
+      browser: APPS.outlook.name,
+    },
+
+    // Outlook web mail / drafts / calendar -> bring the Outlook app forward
+    // (Outlook for Mac can't open one specific web message or saved draft from a link)
+    {
+      match: (url, opts) =>
+        !bypass() &&
+        !openerIs(opts, "outlook") &&
+        /^outlook\.(office|office365|live)\.com$|^outlook\.cloud\.microsoft$/i.test(url.hostname) &&
+        /^\/(mail|calendar|owa)(\/|$)/i.test(url.pathname),
+      browser: { name: APPS.outlook.name, args: ["--args"] }, // "--args" = open the app without the web link
+    },
+
+    // Everything else Microsoft (sign-in pages, SharePoint sites, Office web) stays in the work browser
+    {
+      match: [
+        "*.microsoftonline.com/*",
+        "*.sharepoint.com/*",
+        "*.office.com/*",
+        "office.com/*",
+        "*.cloud.microsoft/*",
+        "*.microsoft365.com/*",
+        "teams.microsoft.com/*",
+        "*.live.com/*",
+      ],
+      browser: WORK_BROWSER,
+    },
+  ],
+};
